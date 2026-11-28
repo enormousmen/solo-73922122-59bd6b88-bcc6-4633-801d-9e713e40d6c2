@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>双节点训练调度台</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <noscript><meta http-equiv="refresh" content="5"></noscript>
+</head>
+<body>
+<header class="topbar">
+  <div>
+    <h1>双节点训练调度台</h1>
+    <p class="subtitle">每台节点最多一单 · 双机单齐机启动 · 保存步数并停算确认后才收回节点</p>
+  </div>
+  <div class="cluster-meta">
+    <span class="pill">tick #{{ state.tick }}</span>
+    <span class="pill">{{ state.time }}</span>
+    <span class="pill warn">暂扣回执 {{ state.counts.held_receipts }}</span>
+    <a class="button secondary" href="{{ url_for('api_state') }}">JSON 状态</a>
+  </div>
+</header>
+
+{% if error %}
+<div class="banner error">{{ error }}</div>
+{% endif %}
+
+<main class="layout">
+  <section class="card submit-card">
+    <h2>提交任务</h2>
+    <form method="post" action="{{ url_for('submit_job') }}" class="submit-form" id="submit-form">
+      <fieldset>
+        <legend>任务类型</legend>
+        <label class="radio"><input type="radio" name="kind" value="single" checked data-kind-single> 单机单</label>
+        <label class="radio"><input type="radio" name="kind" value="dual" data-kind-dual> 双机单（需两台）</label>
+      </fieldset>
+      <label class="checkline" id="non-pausable-line">
+        <input type="checkbox" name="non_pausable" value="on">
+        单机单设为<strong>不可暂停</strong>
+      </label>
+      <label class="fieldline">
+        目标步数（0 表示持续运行到手动结束）
+        <input type="number" name="target_steps" value="60" min="0" max="1000000" step="10">
+      </label>
+      <button class="button primary" type="submit">提交任务</button>
+    </form>
+  </section>
+
+  <section class="card queue-card">
+    <h2>调度队列</h2>
+    {% if state.queue %}
+    <ol class="queue">
+      {% for job in state.queue %}
+      <li data-testid="queue-item" data-job-id="{{ job.id }}" class="queue-item {{ job.kind }} {{ job.status }}">
+        <span class="qpos">#{{ job.queue_position }}</span>
+        <strong>{{ job.id }}</strong>
+        <span class="badge kind {{ job.kind }}">{{ job.kind_label }}</span>
+        <span class="badge pause {{ 'unpausable' if not job.pausable else 'pausable' }}">{{ job.pausable_label }}</span>
+        <span class="status">{{ job.status_label }}</span>
+      </li>
+      {% endfor %}
+    </ol>
+    {% else %}
+    <p class="empty">队列中没有等待的任务。</p>
+    {% endif %}
+    <p class="hint">规则：队首双机单被不可暂停任务挡住时，空闲节点优先回填后面的可暂停单机单；一旦只剩可暂停占用，停止派发单机单并请求保存停算。</p>
+  </section>
+
+  <section class="nodes-section">
+    <h2>节点归属与控制</h2>
+    <div class="node-grid">
+      {% for node in state.nodes %}
+      <article class="card node-card state-{{ node.state }}" data-testid="node-card" data-node-id="{{ node.id }}">
+        <header class="node-head">
+          <h3>{{ node.id }}</h3>
+          <span class="badge node-state">{{ node.state_label }}</span>
+        </header>
+
+        <dl class="node-facts">
+          <div><dt>当前归属</dt><dd data-testid="owner"><strong>{{ node.owner_label }}</strong></dd></div>
+          <div><dt>训练步数</dt><dd><span class="step" data-testid="node-step">{{ node.step }}</span></dd></div>
+          <div><dt>已保存步数</dt><dd>{{ node.checkpoint_step }}</dd></div>
+          <div><dt>租约纪元</dt><dd>#{{ node.active_epoch }} <span class="muted">（旧回执围栏）</span></dd></div>
+          <div><dt>模拟进程</dt><dd>{{ node.sim_status_label }}</dd></div>
+        </dl>
+
+        <p class="node-message">{{ node.last_message }}</p>
+
+        <div class="tag-row">
+          {% if node.hold_receipts %}<span class="tag warn">回执暂扣中</span>{% endif %}
+          {% if node.fail_next_save %}<span class="tag error">下次保存将失败</span>{% endif %}
+          {% if node.held_receipt_count %}<span class="tag warn">暂存 {{ node.held_receipt_count }} 张回执</span>{% endif %}
+        </div>
+
+        <div class="button-grid">
+          <form method="post" action="{{ url_for('hold_node', node_id=node.id) }}">
+            {% if node.hold_receipts %}
+            <input type="hidden" name="hold" value="false">
+            <button class="button secondary" type="submit">取消暂扣</button>
+            {% else %}
+            <input type="hidden" name="hold" value="true">
+            <button class="button warn" type="submit">暂扣回执</button>
+            {% endif %}
+          </form>
+
+          <form method="post" action="{{ url_for('release_node_receipts', node_id=node.id) }}">
+            <input type="hidden" name="unhold" value="true">
+            <button class="button primary" type="submit" {% if not node.held_receipt_count %}disabled{% endif %}>
+              放行回执{% if node.held_receipt_count %}（{{ node.held_receipt_count }}）{% endif %}
+            </button>
+          </form>
+
+          <form method="post" action="{{ url_for('fail_save', node_id=node.id) }}">
+            {% if node.fail_next_save %}
+            <input type="hidden" name="enabled" value="false">
+            <button class="button secondary" type="submit">取消保存失败</button>
+            {% else %}
+            <input type="hidden" name="enabled" value="true">
+            <button class="button danger" type="submit">模拟保存失败</button>
+            {% endif %}
+          </form>
+        </div>
+
+        {% if node.held_receipts %}
+        <div class="held-list">
+          <h4>该节点被暂扣的回执</h4>
+          {% for receipt in node.held_receipts %}
+          <div class="held-receipt" data-receipt-id="{{ receipt.id }}">
+            <div>
+              <strong>{{ receipt.id }}</strong> · {{ receipt.kind_label }}<br>
+              <span class="muted">任务 {{ receipt.job_id }} · step={{ receipt.saved_step if receipt.saved_step is not none else receipt.step }} · epoch={{ receipt.epoch }}</span>
+            </div>
+            <form method="post" action="{{ url_for('release_receipt', receipt_id=receipt.id) }}">
+              <button class="button small primary" type="submit">放行此回执</button>
+            </form>
+          </div>
+          {% endfor %}
+        </div>
+        {% endif %}
+      </article>
+      {% endfor %}
+    </div>
+  </section>
+
+  <section class="card jobs-card">
+    <h2>任务与训练步数</h2>
+    <div class="table-wrap">
+      <table class="jobs-table">
+        <thead>
+          <tr>
+            <th>ID/类型</th><th>状态</th><th>节点</th><th>当前步数/保存点</th><th>进度</th><th>续跑</th><th>说明</th><th>操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for job in state.jobs|reverse %}
+          <tr data-testid="job-row" data-job-id="{{ job.id }}" class="status-{{ job.status }}">
+            <td>
+              <strong>{{ job.id }}</strong><br>
+              <span class="badge kind {{ job.kind }}">{{ job.kind_label }}</span>
+              <span class="badge pause {{ 'unpausable' if not job.pausable else 'pausable' }}">{{ job.pausable_label }}</span>
+            </td>
+            <td><span class="status-pill">{{ job.status_label }}</span></td>
+            <td>{{ job.nodes|join(', ') if job.nodes else '—' }}{% if job.paused_node_id and job.status == 'paused' %}<br><span class="muted">保存于 {{ job.paused_node_id }}</span>{% endif %}</td>
+            <td><span data-testid="job-step">{{ job.step }}</span> / <span class="saved-step">{{ job.checkpoint_step }}</span></td>
+            <td class="progress-cell">
+              {% if job.target_steps > 0 %}
+              <div class="progress"><i style="width: {{ job.progress }}%"></i></div>
+              <small>{{ job.step }}/{{ job.target_steps }}</small>
+              {% else %}
+              <span class="muted">持续运行</span>
+              {% endif %}
+            </td>
+            <td>{{ job.resume_count }} 次</td>
+            <td class="message-cell">{{ job.error or job.result or '—' }}</td>
+            <td>
+              {% if job.status not in ['completed', 'ended', 'start_failed'] %}
+              <form method="post" action="{{ url_for('end_job', job_id=job.id) }}">
+                <button class="button danger small" type="submit">结束任务</button>
+              </form>
+              {% else %}
+              <span class="muted">终态</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card receipts-card">
+    <h2>回执记录</h2>
+    <div class="table-wrap tall">
+      <table>
+        <thead><tr><th>ID</th><th>节点</th><th>类型</th><th>任务</th><th>步数</th><th>epoch</th><th>状态/处理结果</th><th>操作</th></tr></thead>
+        <tbody>
+          {% for receipt in state.receipts %}
+          <tr data-receipt-id="{{ receipt.id }}" class="receipt-{{ receipt.status }}">
+            <td>{{ receipt.id }}</td>
+            <td>{{ receipt.node_id }}</td>
+            <td>{{ receipt.kind_label }}</td>
+            <td>{{ receipt.job_id }}</td>
+            <td>{{ receipt.saved_step if receipt.saved_step is not none else receipt.step }}</td>
+            <td>{{ receipt.epoch }}</td>
+            <td><span class="badge receipt-{{ receipt.status }}">{{ receipt.status_label }}</span> {% if receipt.handling %}<br><small class="muted">{{ receipt.handling }}</small>{% endif %}</td>
+            <td>
+              {% if receipt.status == 'held' %}
+              <form method="post" action="{{ url_for('release_receipt', receipt_id=receipt.id) }}">
+                <button class="button small primary" type="submit">放行</button>
+              </form>
+              {% else %}—{% endif %}
+            </td>
+          </tr>
+          {% else %}
+          <tr><td colspan="8" class="empty">暂无回执。</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card events-card">
+    <h2>调度事件</h2>
+    <div class="event-log">
+      {% for event in state.events %}
+      <div class="event level-{{ event.level }}">
+        <time>{{ event.time }} #{{ event.tick }}</time>
+        {% if event.node_id %}<span class="tag">{{ event.node_id }}</span>{% endif %}
+        {% if event.job_id %}<span class="tag">{{ event.job_id }}</span>{% endif %}
+        <span>{{ event.message }}</span>
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+</main>
+
+<footer class="footer">
+  <div class="footer-left">
+    <label class="auto-refresh"><input type="checkbox" id="auto-refresh" checked> 自动刷新</label>
+    <a class="button secondary small" href="{{ url_for('index') }}">立即刷新</a>
+    <span>空闲时约 4 秒刷新；正在填写表单时暂停。后台每 {{ tick_seconds }} 秒推进一个模拟 tick。</span>
+  </div>
+  <form method="post" action="{{ url_for('reset') }}">
+    <button class="button ghost small" type="submit">重置演示</button>
+  </form>
+</footer>
+
+<script>
+  const kindInputs = document.querySelectorAll('input[name="kind"]');
+  const pauseLine = document.getElementById('non-pausable-line');
+  function syncKind() {
+    const dual = document.querySelector('input[name="kind"]:checked').value === 'dual';
+    pauseLine.style.opacity = dual ? '0.45' : '1';
+    const checkbox = pauseLine.querySelector('input');
+    checkbox.disabled = dual;
+    if (dual) checkbox.checked = false;
+  }
+  kindInputs.forEach(input => input.addEventListener('change', syncKind));
+  syncKind();
+
+  // Avoid reloading while the operator is filling a form; ordinary dashboard
+  // viewing still reloads periodically so steps and receipts update.
+  const autoRefresh = document.getElementById('auto-refresh');
+  let idleSeconds = 0;
+  setInterval(() => {
+    if (!autoRefresh.checked) return;
+    const active = document.activeElement;
+    const interacting = active && ['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON', 'A'].includes(active.tagName);
+    const dirtyForm = Array.from(document.querySelectorAll('form')).some(form => form.dataset.dirty === 'true');
+    if (interacting || dirtyForm) {
+      idleSeconds = 0;
+      return;
+    }
+    idleSeconds += 1;
+    if (idleSeconds >= 4) window.location.reload();
+  }, 1000);
+  document.querySelectorAll('form').forEach(form => {
+    form.addEventListener('input', () => { form.dataset.dirty = 'true'; });
+    form.addEventListener('submit', () => { form.dataset.dirty = 'false'; });
+  });
+</script>
+</body>
+</html>
