@@ -11,7 +11,7 @@
 <header class="topbar">
   <div>
     <h1>双节点训练调度台</h1>
-    <p class="subtitle">每台节点最多一单 · 双机单齐机启动 · 保存步数并停算确认后才收回节点</p>
+    <p class="subtitle">每台节点最多一单 · 双机单齐机启动 · 保存步数并停算确认后才收回节点 · 长队下短单 O(1) 补位</p>
   </div>
   <div class="cluster-meta">
     <span class="pill">tick #{{ state.tick }}</span>
@@ -24,6 +24,49 @@
 {% if error %}
 <div class="banner error">{{ error }}</div>
 {% endif %}
+
+<section class="card scenario-card">
+  <h2>长队回填演示（1 万挡路单 + 短单 + 1 万已结束）</h2>
+  <div class="scenario-actions">
+    <form method="post" action="{{ url_for('seed_scenario') }}">
+      <button class="button primary" type="submit">预置长队场景</button>
+    </form>
+    <form method="post" action="{{ url_for('cancel_front') }}">
+      <input type="hidden" name="count" value="100">
+      <button class="button warn" type="submit">取消最前面的 100 笔短单</button>
+    </form>
+    <form method="post" action="{{ url_for('api_tick') }}" class="tick-form">
+      <label>推进
+        <select name="count">
+          <option value="1" selected>1</option>
+          <option value="10">10</option>
+          <option value="50">50</option>
+          <option value="100">100</option>
+        </select>
+        拍
+      </label>
+      <button class="button secondary" type="submit">手动推进</button>
+    </form>
+    <a class="button secondary" href="{{ url_for('queue_page') }}">队列分页浏览</a>
+    <a class="button secondary" href="{{ url_for('history_page') }}">查询已结束任务</a>
+  </div>
+  <div class="meter-panel" data-testid="access-meter">
+    <span class="pill">每拍访问预算 {{ state.access.budget }} 次</span>
+    <span class="pill {% if state.access.exceeded_ticks %}warn{% else %}ok{% endif %}">
+      实测最大 {{ state.access.max_accesses }} 次/拍
+    </span>
+    <span class="pill">已计量拍数 {{ state.access.measured_ticks }}</span>
+    <span class="pill">平均 {{ state.access.average_accesses }} 次/拍</span>
+    <span class="pill {% if state.access.exceeded_ticks %}warn{% else %}ok{% endif %}">
+      超标拍数 {{ state.access.exceeded_ticks }}
+    </span>
+    {% if state.access.last_tick %}
+    <span class="pill muted">上一拍明细：推进 {{ state.access.last_tick.advance }} ·
+      回执 {{ state.access.last_tick.checkpoint }} · 派发 {{ state.access.last_tick.dispatch }}</span>
+    {% endif %}
+  </div>
+  <p class="hint">计量口径：仅统计每拍“训练推进 + 派发”对任务和排队条目的访问（含遍历、复制与重复访问）；状态查询（快照、分页、历史）不计入。队列使用提交序链表与可暂停候选链表，回填不随队列长度增长。</p>
+</section>
 
 <main class="layout">
   <section class="card submit-card">
@@ -47,7 +90,7 @@
   </section>
 
   <section class="card queue-card">
-    <h2>调度队列</h2>
+    <h2>调度队列 <small class="muted">共 {{ state.queue_total }} 笔（可暂停候选 {{ state.pausable_queue_total }} 笔），下表展示前 {{ state.queue|length }} 笔</small></h2>
     {% if state.queue %}
     <ol class="queue">
       {% for job in state.queue %}
@@ -57,13 +100,21 @@
         <span class="badge kind {{ job.kind }}">{{ job.kind_label }}</span>
         <span class="badge pause {{ 'unpausable' if not job.pausable else 'pausable' }}">{{ job.pausable_label }}</span>
         <span class="status">{{ job.status_label }}</span>
+        {% if job.status == 'queued' %}
+        <form method="post" action="{{ url_for('cancel_job', job_id=job.id) }}" class="inline-cancel">
+          <button class="button danger small" type="submit">取消</button>
+        </form>
+        {% endif %}
       </li>
       {% endfor %}
     </ol>
+    {% if state.queue_total > state.queue|length %}
+    <p class="hint">还有 {{ state.queue_total - state.queue|length }} 笔未展示，<a href="{{ url_for('queue_page') }}">前往分页浏览</a>。</p>
+    {% endif %}
     {% else %}
     <p class="empty">队列中没有等待的任务。</p>
     {% endif %}
-    <p class="hint">规则：队首双机单被不可暂停任务挡住时，空闲节点优先回填后面的可暂停单机单；一旦只剩可暂停占用，停止派发单机单并请求保存停算。</p>
+    <p class="hint">规则：队首双机单被不可暂停任务挡住时，空闲节点当拍派发最早仍在排队的可暂停单（O(1) 候选链表，跳过整道不可暂停墙）；一旦只剩可暂停占用，停止派发单机单并请求保存停算。取消候选后，下一候选立即补位。</p>
   </section>
 
   <section class="nodes-section">
@@ -143,7 +194,7 @@
   </section>
 
   <section class="card jobs-card">
-    <h2>任务与训练步数</h2>
+    <h2>任务与训练步数 <small class="muted">活动任务 + 最近终态（共 {{ state.ended_total }} 笔已结束/完成/取消，<a href="{{ url_for('history_page') }}">分页查询全部</a>）</small></h2>
     <div class="table-wrap">
       <table class="jobs-table">
         <thead>
@@ -173,7 +224,7 @@
             <td>{{ job.resume_count }} 次</td>
             <td class="message-cell">{{ job.error or job.result or '—' }}</td>
             <td>
-              {% if job.status not in ['completed', 'ended', 'start_failed'] %}
+              {% if job.status not in ['completed', 'ended', 'start_failed', 'canceled'] %}
               <form method="post" action="{{ url_for('end_job', job_id=job.id) }}">
                 <button class="button danger small" type="submit">结束任务</button>
               </form>

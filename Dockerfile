@@ -12,6 +12,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY app.py scheduler_core.py ./
 COPY templates ./templates
 COPY static ./static
+COPY scripts ./scripts
 
 RUN useradd --create-home --uid 10001 appuser \
     && chown -R appuser:appuser /app

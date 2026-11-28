@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>已结束任务查询 · 双节点训练调度台</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<header class="topbar">
+  <div>
+    <h1>已结束任务查询</h1>
+    <p class="subtitle">包含已完成、已结束、已取消和启动失败的任务，按终态顺序分页。</p>
+  </div>
+  <div class="cluster-meta">
+    <span class="pill">tick #{{ state.tick }}</span>
+    <a class="button secondary" href="{{ url_for('index') }}">返回调度台</a>
+  </div>
+</header>
+
+<main class="layout">
+  <section class="card">
+    <form method="get" class="filter-bar">
+      <label>状态
+        <select name="status">
+          <option value="" {% if not data.status %}selected{% endif %}>全部终态</option>
+          <option value="completed" {% if data.status == 'completed' %}selected{% endif %}>已完成</option>
+          <option value="ended" {% if data.status == 'ended' %}selected{% endif %}>已结束</option>
+          <option value="canceled" {% if data.status == 'canceled' %}selected{% endif %}>已取消</option>
+          <option value="start_failed" {% if data.status == 'start_failed' %}selected{% endif %}>启动失败</option>
+        </select>
+      </label>
+      <label>每页
+        <select name="limit">
+          {% for size in (20, 50, 100, 200) %}
+          <option value="{{ size }}" {% if data.limit == size %}selected{% endif %}>{{ size }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <button class="button primary small" type="submit">查询</button>
+    </form>
+
+    <table class="jobs-table">
+      <thead>
+        <tr><th>ID</th><th>类型</th><th>可暂停</th><th>状态</th><th>步数/保存点</th><th>完成拍</th><th>说明</th></tr>
+      </thead>
+      <tbody>
+        {% for job in data.entries %}
+        <tr data-testid="history-row" class="status-{{ job.status }}">
+          <td><strong>{{ job.id }}</strong></td>
+          <td>{{ job.kind_label }}</td>
+          <td>{{ job.pausable_label }}</td>
+          <td><span class="status-pill">{{ job.status_label }}</span></td>
+          <td>{{ job.step }} / {{ job.checkpoint_step }}</td>
+          <td>{{ job.finished_tick if job.finished_tick is not none else '—' }}</td>
+          <td class="message-cell">{{ job.error or job.result or '—' }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="7" class="empty">没有匹配的任务。</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+
+    <div class="pager">
+      {% set prev_offset = [0, data.offset - data.limit]|max %}
+      {% if data.offset > 0 %}
+      <a class="button secondary small"
+         href="{{ url_for('history_page', status=data.status or '', offset=prev_offset, limit=data.limit) }}">上一页</a>
+      {% endif %}
+      <span class="muted">第 {{ data.offset + 1 }} – {{ [data.offset + data.limit, data.total]|min }} / {{ data.total }} 笔</span>
+      {% if data.offset + data.limit < data.total %}
+      <a class="button secondary small"
+         href="{{ url_for('history_page', status=data.status or '', offset=data.offset + data.limit, limit=data.limit) }}">下一页</a>
+      {% endif %}
+    </div>
+  </section>
+</main>
+</body>
+</html>

@@ -190,3 +190,18 @@ tr:hover td { background: #fafcff; }
   .topbar { flex-direction: column; }
   .cluster-meta { justify-content: flex-start; }
 }
+
+/* Long-queue backfill scenario controls and access meter */
+.scenario-card { grid-column: 1 / -1; border-top: 5px solid var(--primary); }
+.scenario-actions { display: flex; gap: .7rem; flex-wrap: wrap; align-items: center; margin-bottom: .8rem; }
+.scenario-actions form { margin: 0; display: inline-flex; align-items: center; gap: .4rem; }
+.tick-form select { padding: .45rem .55rem; border: 1px solid var(--line); border-radius: 8px; background: white; }
+.meter-panel { display: flex; gap: .5rem; flex-wrap: wrap; padding: .7rem .8rem; background: #f8fafc; border: 1px solid var(--line); border-radius: 11px; }
+.pill.ok { background: #dcfce7; color: var(--success); }
+.pill.muted { background: #f1f5f9; color: var(--muted); }
+.inline-cancel { margin: 0; margin-left: auto; }
+.pager { display: flex; gap: 1rem; align-items: center; justify-content: center; margin-top: 1rem; flex-wrap: wrap; }
+.filter-bar { display: flex; gap: 1rem; align-items: end; flex-wrap: wrap; margin-bottom: 1rem; }
+.filter-bar label { display: grid; gap: .3rem; font-size: .86rem; color: var(--muted); }
+.filter-bar select { padding: .45rem .6rem; border: 1px solid var(--line); border-radius: 8px; min-width: 9rem; background: white; }
+.status-canceled .status-pill, tr.status-canceled td .status-pill { color: var(--warn); }

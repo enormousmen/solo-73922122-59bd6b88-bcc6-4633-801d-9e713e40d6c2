@@ -101,6 +101,31 @@ def create_app(start_background: bool | None = None) -> Flask:
             error=request.args.get("error"),
         )
 
+    @app.get("/queue")
+    def queue_page():
+        try:
+            offset = max(0, int(request.args.get("offset", 0)))
+            limit = max(1, min(500, int(request.args.get("limit", 50))))
+        except (TypeError, ValueError):
+            offset, limit = 0, 50
+        data = scheduler.query_queue(offset, limit)
+        return render_template(
+            "queue.html", data=data, state=scheduler.snapshot()
+        )
+
+    @app.get("/history")
+    def history_page():
+        status = request.args.get("status") or None
+        try:
+            offset = max(0, int(request.args.get("offset", 0)))
+            limit = max(1, min(500, int(request.args.get("limit", 50))))
+        except (TypeError, ValueError):
+            offset, limit = 0, 50
+        data = scheduler.query_jobs(status, offset, limit)
+        return render_template(
+            "history.html", data=data, state=scheduler.snapshot()
+        )
+
     @app.get("/healthz")
     def healthz():
         return jsonify({"ok": True, "tick": scheduler.tick_count})
@@ -108,6 +133,71 @@ def create_app(start_background: bool | None = None) -> Flask:
     @app.get("/api/state")
     def api_state():
         return jsonify({"ok": True, "state": scheduler.snapshot()})
+
+    @app.get("/api/queue")
+    def api_queue():
+        try:
+            offset = int(request.args.get("offset", 0))
+            limit = int(request.args.get("limit", 50))
+        except (TypeError, ValueError):
+            return error_response("offset/limit 必须是整数")
+        return jsonify({"ok": True, "queue": scheduler.query_queue(offset, limit)})
+
+    @app.get("/api/jobs/history")
+    def api_jobs_history():
+        status = request.args.get("status") or None
+        try:
+            offset = int(request.args.get("offset", 0))
+            limit = int(request.args.get("limit", 50))
+        except (TypeError, ValueError):
+            return error_response("offset/limit 必须是整数")
+        return jsonify(
+            {"ok": True, "result": scheduler.query_jobs(status, offset, limit)}
+        )
+
+    @app.post("/api/scenario/seed")
+    @app.post("/scenario/seed")
+    def seed_scenario():
+        data = request.get_json(silent=True) or request.form
+        try:
+            kwargs = {
+                key: int(data[key])
+                for key in (
+                    "n_blocking",
+                    "n_short",
+                    "n_ended",
+                    "blocker_finish_tick",
+                    "long_short_position",
+                    "long_short_ticks",
+                )
+                if key in data and str(data[key]).strip() != ""
+            }
+            result = scheduler.seed_demo_scenario(**kwargs)
+        except (ValueError, TypeError) as exc:
+            return error_response(f"场景参数无效: {exc}")
+        return respond("seed_scenario", {"scenario": result})
+
+    @app.post("/api/scenario/cancel-front")
+    @app.post("/scenario/cancel-front")
+    def cancel_front():
+        data = request.get_json(silent=True) or request.form
+        try:
+            count = int(data.get("count", 100))
+        except (TypeError, ValueError):
+            count = 100
+        result = scheduler.cancel_front_pausable(count)
+        return respond("cancel_front_pausable", result)
+
+    @app.post("/api/jobs/<job_id>/cancel")
+    @app.post("/jobs/<job_id>/cancel")
+    def cancel_job(job_id: str):
+        try:
+            job = scheduler.cancel_job(job_id)
+        except KeyError as exc:
+            return error_response(str(exc), 404)
+        except ValueError as exc:
+            return error_response(str(exc))
+        return respond("cancel_job", {"job": job})
 
     @app.post("/api/tick")
     def api_tick():

@@ -10,7 +10,7 @@ services:
     environment:
       PORT: "5000"
       TICK_SECONDS: "1.2"
-      STEPS_PER_TICK: "2"
+      STEPS_PER_TICK: "3"
       SAVE_DELAY_TICKS: "2"
       SCHEDULER_BACKGROUND: "1"
     restart: unless-stopped

@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>队列分页浏览 · 双节点训练调度台</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<header class="topbar">
+  <div>
+    <h1>调度队列（提交顺序）</h1>
+    <p class="subtitle">共 {{ data.total }} 笔排队中，按提交顺序分页；状态查询不计入每拍访问预算。</p>
+  </div>
+  <div class="cluster-meta">
+    <span class="pill">tick #{{ state.tick }}</span>
+    <a class="button secondary" href="{{ url_for('index') }}">返回调度台</a>
+  </div>
+</header>
+
+<main class="layout">
+  <section class="card">
+    <table class="jobs-table">
+      <thead>
+        <tr><th>队列位置</th><th>ID</th><th>类型</th><th>可暂停</th><th>状态</th><th>目标步数</th></tr>
+      </thead>
+      <tbody>
+        {% for job in data.entries %}
+        <tr data-testid="queue-row" class="status-{{ job.status }}">
+          <td>#{{ job.queue_position }}</td>
+          <td><strong>{{ job.id }}</strong></td>
+          <td>{{ job.kind_label }}</td>
+          <td>{{ job.pausable_label }}</td>
+          <td><span class="status-pill">{{ job.status_label }}</span></td>
+          <td>{{ job.target_steps if job.target_steps > 0 else '持续运行' }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="6" class="empty">队列为空。</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+
+    <div class="pager">
+      {% set prev_offset = [0, data.offset - data.limit]|max %}
+      {% if data.offset > 0 %}
+      <a class="button secondary small" href="{{ url_for('queue_page', offset=prev_offset, limit=data.limit) }}">上一页</a>
+      {% endif %}
+      <span class="muted">第 {{ data.offset + 1 }} – {{ [data.offset + data.limit, data.total]|min }} / {{ data.total }} 笔</span>
+      {% if data.offset + data.limit < data.total %}
+      <a class="button secondary small" href="{{ url_for('queue_page', offset=data.offset + data.limit, limit=data.limit) }}">下一页</a>
+      {% endif %}
+    </div>
+  </section>
+</main>
+</body>
+</html>
